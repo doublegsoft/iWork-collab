@@ -1,0 +1,96 @@
+@patch(version='1.0', indexing=1, atomic=true)
+
+file 'Dates.java' <
+  // 1. 文件开头插入注释
+  + ^ <<<
+// Patched by fpatch
+  >>>
+
+  // 2. 第 11 行后插入 TemporalAccessor 导入
+  + 11$ <<<
+import java.time.temporal.TemporalAccessor;
+  >>>
+
+  // 3. 替换第 78..88 行的 parseDate 方法（兼容 yyyy-MM-dd）
+  ~ 78..88 <<<
+  public static Date parseDate(String dateStr, String pattern) {
+    if (dateStr == null || dateStr.trim().isEmpty()) {
+      return null;
+    }
+    try {
+      DateTimeFormatter formatter = DateTimeFormatter.ofPattern(pattern);
+      TemporalAccessor parsed = formatter.parseBest(
+        dateStr.trim(),
+        ZonedDateTime::from,
+        LocalDateTime::from,
+        LocalDate::from
+      );
+      if (parsed instanceof ZonedDateTime) {
+        return Date.from(((ZonedDateTime) parsed).toInstant());
+      }
+      if (parsed instanceof LocalDateTime) {
+        return Date.from(((LocalDateTime) parsed).atZone(ZoneId.systemDefault()).toInstant());
+      }
+      return Date.from(((LocalDate) parsed).atStartOfDay(ZoneId.systemDefault()).toInstant());
+    } catch (DateTimeParseException e) {
+      throw new IllegalArgumentException("Cannot parse: " + dateStr, e);
+    }
+  }
+  >>>
+
+  // 4. 删除第 121..128 行的 todayStartAsDate 和 todayEndAsDate
+  - 121..128
+
+  // 5. 在第 143 行（daysBetween 结束）后插入 duration 方法
+  + 143$ <<<
+
+  // ------------------ 时长计算（秒） ------------------
+
+  public static long duration(Object start) {
+    return duration(start, Instant.now());
+  }
+
+  public static long duration(Object start, Object end) {
+    Instant startInstant = toInstant(start);
+    if (startInstant == null) {
+      return 0L;
+    }
+    Instant endInstant = end == null ? Instant.now() : toInstant(end);
+    return ChronoUnit.SECONDS.between(startInstant, endInstant);
+  }
+  >>>
+
+  // 6. 在第 212 行（toLocalDate 结束）后插入 toInstant 方法
+  + 212$ <<<
+
+  private static Instant toInstant(Object obj) {
+    if (obj == null) {
+      return null;
+    }
+    if (obj instanceof Instant) {
+      return (Instant) obj;
+    }
+    if (obj instanceof Date) {
+      return Instant.ofEpochMilli(((Date) obj).getTime());
+    }
+    if (obj instanceof LocalDateTime) {
+      return ((LocalDateTime) obj).atZone(ZoneId.systemDefault()).toInstant();
+    }
+    if (obj instanceof LocalDate) {
+      return ((LocalDate) obj).atStartOfDay(ZoneId.systemDefault()).toInstant();
+    }
+    if (obj instanceof ZonedDateTime) {
+      return ((ZonedDateTime) obj).toInstant();
+    }
+    if (obj instanceof OffsetDateTime) {
+      return ((OffsetDateTime) obj).toInstant();
+    }
+    throw new IllegalArgumentException("Unsupported date type: " + obj.getClass().getName());
+  }
+  >>>
+
+  // 7. 文件末尾追加注释
+  + $ <<<
+// End of Dates.java
+  >>>
+>

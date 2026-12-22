@@ -30,13 +30,7 @@ typedef enum {
   STATE_READ_CONTENT
 } parse_state_t;
 
-/*!
-** 去除行尾的换行符（\r、\n）及尾随空白字符。
-**
-** @param str 待修剪的目标字符串指针
-*/
-static void 
-iw_trim_line(char* str) {
+static void trim_line(char* str) {
   if (!str) return;
   size_t len = strlen(str);
   while (len > 0 && (str[len - 1] == '\r' || str[len - 1] == '\n' || isspace((unsigned char)str[len - 1]))) {
@@ -44,12 +38,55 @@ iw_trim_line(char* str) {
   }
 }
 
-/*!
-** 递归检查并创建指定文件路径所依赖的所有上级父目录。
-**
-** @param filepath 包含目录与文件名的路径字符串
-*/
-static void iw_ensure_dirs(const char* filepath) {
+/* 跨平台不区分大小写前缀匹配 */
+static bool starts_with_ci(const char* str, const char* prefix) {
+  while (*prefix) {
+    if (tolower((unsigned char)*str) != tolower((unsigned char)*prefix)) {
+      return false;
+    }
+    str++;
+    prefix++;
+  }
+  return true;
+}
+
+/* 清洗路径字符串：移除反引号(`)、引号、Markdown 标记及前缀 */
+static void sanitize_path(char* dst, const char* src, size_t max_len) {
+  if (!dst || !src || max_len == 0) return;
+
+  const char* p = src;
+
+  /* 1. 跳过行首空白以及 Markdown 标记（如 "#", "-", "*", ">"） */
+  while (*p && isspace((unsigned char)*p)) p++;
+  while (*p == '#' || *p == '-' || *p == '*' || *p == '>') p++;
+  while (*p && isspace((unsigned char)*p)) p++;
+
+  /* 2. 跳过可能存在的前缀修饰（如 "File:", "Path:" 等） */
+  if (starts_with_ci(p, "file:")) p += 5;
+  else if (starts_with_ci(p, "path:")) p += 5;
+  while (*p && isspace((unsigned char)*p)) p++;
+
+  /* 3. 过滤掉反引号 ` 、双引号 " 、单引号 ' 、星号 * 等特殊字符 */
+  char buf[MAX_PATH_LEN];
+  size_t w = 0;
+  for (; *p && w < sizeof(buf) - 1; p++) {
+    if (*p == '`' || *p == '"' || *p == '\'' || *p == '*') {
+      continue;
+    }
+    buf[w++] = *p;
+  }
+  buf[w] = '\0';
+
+  /* 4. 清理首尾可能残留的空格 */
+  char* start = buf;
+  while (*start && isspace((unsigned char)*start)) start++;
+  trim_line(start);
+
+  strncpy(dst, start, max_len - 1);
+  dst[max_len - 1] = '\0';
+}
+
+static void ensure_parent_dirs(const char* filepath) {
   char temp[MAX_PATH_LEN];
   strncpy(temp, filepath, sizeof(temp) - 1);
   temp[sizeof(temp) - 1] = '\0';
@@ -66,15 +103,7 @@ static void iw_ensure_dirs(const char* filepath) {
   }
 }
 
-/*!
-** 将基础输出目录与文件相对路径拼接组合为目标落盘路径。
-**
-** @param out      存储拼接结果的目标缓冲区
-** @param max_len  输出缓冲区最大长度
-** @param base_dir 根目录路径（若为空或 "." 则不额外追加前缀）
-** @param rel_path 待拼接的相对文件路径
-*/
-static void iw_build_target_path(char* out, size_t max_len, const char* base_dir, const char* rel_path) {
+static void build_target_path(char* out, size_t max_len, const char* base_dir, const char* rel_path) {
   if (!base_dir || strlen(base_dir) == 0 || strcmp(base_dir, ".") == 0) {
     strncpy(out, rel_path, max_len - 1);
   } else {
@@ -88,40 +117,22 @@ static void iw_build_target_path(char* out, size_t max_len, const char* base_dir
   out[max_len - 1] = '\0';
 }
 
-/*!
-** 判断文本行是否为 Markdown 格式的代码块栅栏标记（以 ``` 开头）。
-**
-** @param line 待检测的文本行指针
-** @return 若为代码块起止标记则返回 true，否则返回 false
-*/
-static bool iw_is_code_fence(const char* line) {
+static bool is_code_fence(const char* line) {
   while (*line && isspace((unsigned char)*line)) {
     line++;
   }
   return (strncmp(line, "```", 3) == 0);
 }
 
-/*!
-** 打印程序的命令行帮助与使用说明信息。
-**
-** @param prog_name 当前执行的程序名
-*/
-static void iw_print_usage(const char* prog_name) {
+static void print_usage(const char* prog_name) {
   printf("Usage: %s <input_file> [output_directory]\n", prog_name);
   printf("  <input_file>       Input text file containing paste/markdown blocks (use '-' for stdin)\n");
   printf("  [output_directory] Target root directory to extract files (default: current directory '.')\n");
 }
 
-/*!
-** 程序主入口：解析输入流/文件中的 Markdown 文本块，提取代码段并还原到指定目录结构中。
-**
-** @param argc 命令行参数个数
-** @param argv 命令行参数字符串数组
-** @return 成功返回 EXIT_SUCCESS，失败返回 EXIT_FAILURE
-*/
 int main(int argc, char* const* argv) {
   if (argc < 2) {
-    iw_print_usage(argv[0]);
+    print_usage(argv[0]);
     return EXIT_FAILURE;
   }
 
@@ -143,7 +154,7 @@ int main(int argc, char* const* argv) {
   if (strcmp(out_directory, ".") != 0) {
     char root_dir_probe[MAX_PATH_LEN];
     snprintf(root_dir_probe, sizeof(root_dir_probe), "%s/", out_directory);
-    iw_ensure_dirs(root_dir_probe);
+    ensure_parent_dirs(root_dir_probe);
   }
 
   char line[MAX_LINE_LEN];
@@ -157,18 +168,22 @@ int main(int argc, char* const* argv) {
     char trimmed[MAX_LINE_LEN];
     strncpy(trimmed, line, sizeof(trimmed) - 1);
     trimmed[sizeof(trimmed) - 1] = '\0';
-    iw_trim_line(trimmed);
+    trim_line(trimmed);
 
     switch (state) {
       case STATE_SEEK_PATH: {
         if (strlen(trimmed) == 0) continue;
         if (strncmp(trimmed, "---", 3) == 0) continue;
-        if (iw_is_code_fence(trimmed)) continue;
+        if (is_code_fence(trimmed)) continue;
 
-        /* 获取相对路径并计算拼接后的最终绝对/相对落盘路径 */
-        strncpy(relative_path, trimmed, sizeof(relative_path) - 1);
+        /* 清洗路径：剔除反引号 `、引号、Markdown加粗符号等 */
+        char clean_path[MAX_PATH_LEN] = {0};
+        sanitize_path(clean_path, trimmed, sizeof(clean_path));
+        if (strlen(clean_path) == 0) continue;
+
+        strncpy(relative_path, clean_path, sizeof(relative_path) - 1);
         relative_path[sizeof(relative_path) - 1] = '\0';
-        iw_build_target_path(final_path, sizeof(final_path), out_directory, relative_path);
+        build_target_path(final_path, sizeof(final_path), out_directory, relative_path);
 
         state = STATE_SEEK_FENCE;
         break;
@@ -177,8 +192,8 @@ int main(int argc, char* const* argv) {
       case STATE_SEEK_FENCE: {
         if (strlen(trimmed) == 0) continue;
 
-        if (iw_is_code_fence(trimmed)) {
-          iw_ensure_dirs(final_path);
+        if (is_code_fence(trimmed)) {
+          ensure_parent_dirs(final_path);
           out_file = fopen(final_path, "wb");
           if (!out_file) {
             fprintf(stderr, "Error: Failed to create target file: %s\n", final_path);
@@ -189,16 +204,20 @@ int main(int argc, char* const* argv) {
             state = STATE_READ_CONTENT;
           }
         } else {
-          /* 若下一行仍不是代码块起始，说明前一行可能是注释，更新为当前行 */
-          strncpy(relative_path, trimmed, sizeof(relative_path) - 1);
-          relative_path[sizeof(relative_path) - 1] = '\0';
-          iw_build_target_path(final_path, sizeof(final_path), out_directory, relative_path);
+          /* 若下一行仍不是代码块起始，说明前一行可能是注释，尝试清洗并更新当前行为新路径 */
+          char clean_path[MAX_PATH_LEN] = {0};
+          sanitize_path(clean_path, trimmed, sizeof(clean_path));
+          if (strlen(clean_path) > 0) {
+            strncpy(relative_path, clean_path, sizeof(relative_path) - 1);
+            relative_path[sizeof(relative_path) - 1] = '\0';
+            build_target_path(final_path, sizeof(final_path), out_directory, relative_path);
+          }
         }
         break;
       }
 
       case STATE_READ_CONTENT: {
-        if (iw_is_code_fence(trimmed)) {
+        if (is_code_fence(trimmed)) {
           if (out_file) {
             fclose(out_file);
             out_file = NULL;

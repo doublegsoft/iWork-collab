@@ -179,7 +179,13 @@ target_sources(iw-mavensync PRIVATE
 add_executable(iw-unpack)
 
 target_sources(iw-unpack PRIVATE
-  src/iw-unpack.c
+  src/tool/iw-unpack.c
+)
+
+add_executable(iw-patch)
+
+target_sources(iw-patch PRIVATE
+  src/tool/iw-patch.c
 )
 
 set(IWORK_RUNTIME_RPATH
